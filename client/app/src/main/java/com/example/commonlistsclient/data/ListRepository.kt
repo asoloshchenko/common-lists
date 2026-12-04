@@ -17,7 +17,13 @@ class ListRepository(
 
     fun observeLists(): Flow<List<ListEntity>> = listDao.observeAll()
 
+    fun observeList(listId: String): Flow<ListEntity?> = listDao.observeOne(listId)
+
     fun observeCategories(listId: String): Flow<List<CategoryEntity>> = categoryDao.observeByList(listId)
+
+    fun observeAllCategories(): Flow<List<CategoryEntity>> = categoryDao.observeAll()
+
+    fun observeAllItems(): Flow<List<ItemEntity>> = itemDao.observeAll()
 
     fun observeItems(listId: String): Flow<List<ItemEntity>> = itemDao.observeByList(listId)
 
@@ -65,6 +71,16 @@ class ListRepository(
 
     suspend fun toggleItem(itemId: String, checked: Boolean) {
         itemDao.setChecked(itemId, checked, now())
+    }
+
+    suspend fun deleteItem(itemId: String) {
+        itemDao.markDeleted(itemId, now())
+    }
+
+    suspend fun deleteCategory(categoryId: String) {
+        val timestamp = now()
+        categoryDao.markDeleted(categoryId, timestamp)
+        itemDao.clearCategory(categoryId, timestamp)
     }
 
     private fun newId(): String = UUID.randomUUID().toString()

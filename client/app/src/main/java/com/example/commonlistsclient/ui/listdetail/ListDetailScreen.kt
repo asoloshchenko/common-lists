@@ -1,0 +1,341 @@
+package com.example.commonlistsclient.ui.listdetail
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.commonlistsclient.data.local.CategoryEntity
+import com.example.commonlistsclient.data.local.ItemEntity
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ListDetailScreen(
+    listId: String,
+    onBack: () -> Unit,
+    viewModel: ListDetailViewModel = viewModel(factory = ListDetailViewModel.factory(listId)),
+) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val content = state as? ListDetailUiState.Content
+    val categories = content?.groups?.mapNotNull { it.category }.orEmpty()
+
+    var showItemDialog by rememberSaveable { mutableStateOf(false) }
+    var showCategoryDialog by rememberSaveable { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        when (val current = state) {
+                            ListDetailUiState.Loading -> "Список"
+                            ListDetailUiState.NotFound -> "Список не найден"
+                            is ListDetailUiState.Content -> current.list.title
+                        },
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Назад",
+                        )
+                    }
+                },
+                actions = {
+                    if (content != null) {
+                        TextButton(onClick = { showCategoryDialog = true }) {
+                            Text("Категория")
+                        }
+                    }
+                },
+            )
+        },
+        floatingActionButton = {
+            if (content != null) {
+                FloatingActionButton(onClick = { showItemDialog = true }) {
+                    Text("+", style = MaterialTheme.typography.headlineSmall)
+                }
+            }
+        },
+    ) { innerPadding ->
+        when (val current = state) {
+            ListDetailUiState.Loading -> Box(
+                modifier = Modifier.fillMaxSize().padding(innerPadding),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularProgressIndicator()
+            }
+
+            ListDetailUiState.NotFound -> Box(
+                modifier = Modifier.fillMaxSize().padding(innerPadding),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("Список не найден", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Возможно, его удалили на другом устройстве.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            }
+
+            is ListDetailUiState.Content -> {
+                if (current.groups.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxSize().padding(innerPadding),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Пунктов пока нет", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Нажми «+», чтобы добавить первый",
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 8.dp, start = 32.dp, end = 32.dp),
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().padding(innerPadding),
+                        contentPadding = PaddingValues(bottom = 88.dp),
+                    ) {
+                        current.groups.forEach { group ->
+                            item(key = "header-${group.category?.id ?: "none"}") {
+                                GroupHeader(
+                                    title = group.category?.title ?: "Без категории",
+                                    onDelete = group.category?.let { category ->
+                                        { viewModel.deleteCategory(category.id) }
+                                    },
+                                )
+                            }
+                            items(group.items, key = { it.id }) { item ->
+                                ItemRow(
+                                    item = item,
+                                    onToggle = { checked -> viewModel.toggleItem(item.id, checked) },
+                                    onDelete = { viewModel.deleteItem(item.id) },
+                                )
+                                HorizontalDivider()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showItemDialog && content != null) {
+        AddItemDialog(
+            categories = categories,
+            onDismiss = { showItemDialog = false },
+            onConfirm = { text, categoryId ->
+                viewModel.addItem(text, categoryId)
+                showItemDialog = false
+            },
+        )
+    }
+
+    if (showCategoryDialog) {
+        AddCategoryDialog(
+            onDismiss = { showCategoryDialog = false },
+            onConfirm = { title ->
+                viewModel.addCategory(title)
+                showCategoryDialog = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun GroupHeader(
+    title: String,
+    onDelete: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        if (onDelete != null) {
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Default.Delete, contentDescription = "Удалить категорию «$title»")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ItemRow(
+    item: ItemEntity,
+    onToggle: (Boolean) -> Unit,
+    onDelete: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(
+            checked = item.checked,
+            onCheckedChange = onToggle,
+        )
+        Text(
+            text = item.text,
+            modifier = Modifier.weight(1f).padding(vertical = 12.dp),
+            style = MaterialTheme.typography.bodyLarge,
+            textDecoration = if (item.checked) TextDecoration.LineThrough else null,
+            color = if (item.checked) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+        )
+        IconButton(onClick = onDelete) {
+            Icon(Icons.Default.Delete, contentDescription = "Удалить пункт")
+        }
+    }
+}
+
+@Composable
+private fun AddItemDialog(
+    categories: List<CategoryEntity>,
+    onDismiss: () -> Unit,
+    onConfirm: (text: String, categoryId: String?) -> Unit,
+) {
+    var text by rememberSaveable { mutableStateOf("") }
+    var categoryId by rememberSaveable { mutableStateOf("") }
+    var expanded by remember { mutableStateOf(false) }
+
+    val selectedTitle = categories.firstOrNull { it.id == categoryId }?.title ?: "Без категории"
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Новый пункт") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Что купить или сделать") },
+                    singleLine = true,
+                )
+                Spacer(Modifier.height(8.dp))
+                Box {
+                    TextButton(onClick = { expanded = true }) {
+                        Text("Категория: $selectedTitle")
+                    }
+                    DropdownMenu(
+                        expanded = expanded,
+                        onDismissRequest = { expanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Без категории") },
+                            onClick = {
+                                categoryId = ""
+                                expanded = false
+                            },
+                        )
+                        categories.forEach { category ->
+                            DropdownMenuItem(
+                                text = { Text(category.title) },
+                                onClick = {
+                                    categoryId = category.id
+                                    expanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(text, categoryId.ifBlank { null }) },
+                enabled = text.isNotBlank(),
+            ) { Text("Добавить") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+    )
+}
+
+@Composable
+private fun AddCategoryDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var title by rememberSaveable { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Новая категория") },
+        text = {
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                label = { Text("Название категории") },
+                singleLine = true,
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(title) },
+                enabled = title.isNotBlank(),
+            ) { Text("Создать") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        },
+    )
+}
