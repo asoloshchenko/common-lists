@@ -7,9 +7,11 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.commonlistsclient.CommonListsApplication
 import com.example.commonlistsclient.data.ListRepository
+import com.example.commonlistsclient.data.ListRepository.Companion.POSITION_STEP
 import com.example.commonlistsclient.data.local.CategoryEntity
 import com.example.commonlistsclient.data.local.ItemEntity
 import com.example.commonlistsclient.data.local.ListEntity
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -48,6 +50,15 @@ sealed interface ListsUiState {
 
 class ListsViewModel(private val repository: ListRepository) : ViewModel() {
 
+    /**
+     * Порядок карточек во время перетаскивания. Пока он не null, экран рисует
+     * именно его: база не успевает ответить за кадр, и без этого карточки
+     * отпрыгивали бы назад под пальцем.
+     */
+    private val draggedCards = MutableStateFlow<List<ListCard>?>(null)
+
+    private var draggedListId: String? = null
+
     val uiState: StateFlow<ListsUiState> = combine(
         repository.observeLists(),
         repository.observeAllCategories(),
@@ -58,6 +69,12 @@ class ListsViewModel(private val repository: ListRepository) : ViewModel() {
         } else {
             ListsUiState.Content(buildCards(lists, categories, items))
         }
+    }.combine(draggedCards) { state, dragged ->
+        if (dragged != null && state is ListsUiState.Content) {
+            ListsUiState.Content(dragged)
+        } else {
+            state
+        }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -66,6 +83,66 @@ class ListsViewModel(private val repository: ListRepository) : ViewModel() {
 
     fun createList(title: String) {
         viewModelScope.launch { repository.createList(title) }
+    }
+
+    fun deleteList(listId: String) {
+        viewModelScope.launch { repository.deleteList(listId) }
+    }
+
+    fun startDrag(listId: String) {
+        draggedListId = listId
+    }
+
+    /** Вызывается на каждый сдвиг пальца: порядок меняется сразу, в памяти. */
+    fun moveCard(from: Int, to: Int) {
+        val current = draggedCards.value ?: (uiState.value as? ListsUiState.Content)?.cards ?: return
+        if (from == to || from !in current.indices || to !in current.indices) return
+
+        val moved = current.toMutableList()
+        moved.add(to, moved.removeAt(from))
+        draggedCards.value = moved
+    }
+
+    /** Отпустили палец: сохраняем порядок и возвращаемся к данным из базы. */
+    fun finishDrag() {
+        val ordered = draggedCards.value ?: return
+        val movedId = draggedListId ?: return
+        draggedListId = null
+
+        viewModelScope.launch {
+            persistOrder(ordered, movedId)
+            draggedCards.value = null
+        }
+    }
+
+    /**
+     * Новая позиция считается относительно соседей: между ними берётся середина.
+     * Если зазор исчерпан (соседи стоят вплотную, например 0 и 1 после старых
+     * данных), проще перенумеровать весь список с шагом 1000.
+     */
+    private suspend fun persistOrder(ordered: List<ListCard>, movedId: String) {
+        val index = ordered.indexOfFirst { it.list.id == movedId }
+        if (index == -1) return
+
+        val previous = ordered.getOrNull(index - 1)?.list?.position
+        val next = ordered.getOrNull(index + 1)?.list?.position
+
+        when {
+            previous != null && next != null && next - previous > 1 ->
+                repository.updateListPosition(movedId, previous + (next - previous) / 2)
+
+            previous != null && next != null ->
+                repository.renumberLists(ordered.map { it.list.id })
+
+            previous != null ->
+                repository.updateListPosition(movedId, previous + POSITION_STEP)
+
+            next != null ->
+                repository.updateListPosition(movedId, next - POSITION_STEP)
+
+            else ->
+                repository.updateListPosition(movedId, 0)
+        }
     }
 
     /**

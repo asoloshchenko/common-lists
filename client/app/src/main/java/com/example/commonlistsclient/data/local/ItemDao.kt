@@ -32,6 +32,9 @@ interface ItemDao {
     @Query("UPDATE items SET categoryId = NULL, updatedAt = :updatedAt WHERE categoryId = :categoryId AND deleted = 0")
     suspend fun clearCategory(categoryId: String, updatedAt: Long)
 
+    @Query("UPDATE items SET deleted = 1, updatedAt = :updatedAt WHERE listId = :listId AND deleted = 0")
+    suspend fun markAllDeletedForList(listId: String, updatedAt: Long)
+
     /**
      * Новая позиция считается внутри своей группы: categoryId может быть null
      * (пункт без категории), в SQLite это сравнивается оператором IS, а не =.

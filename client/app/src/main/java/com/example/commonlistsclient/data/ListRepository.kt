@@ -83,7 +83,35 @@ class ListRepository(
         itemDao.clearCategory(categoryId, timestamp)
     }
 
+    /**
+     * Удаление списка помечает и его содержимое: иначе категории и пункты останутся
+     * в базе живыми, хотя добраться до них будет неоткуда.
+     */
+    suspend fun deleteList(listId: String) {
+        val timestamp = now()
+        listDao.markDeleted(listId, timestamp)
+        categoryDao.markAllDeletedForList(listId, timestamp)
+        itemDao.markAllDeletedForList(listId, timestamp)
+    }
+
+    suspend fun updateListPosition(listId: String, position: Int) {
+        listDao.updatePosition(listId, position, now())
+    }
+
+    /** Полная перенумерация: 0, 1000, 2000… Нужна, когда зазор между соседями исчерпан. */
+    suspend fun renumberLists(orderedIds: List<String>) {
+        val timestamp = now()
+        orderedIds.forEachIndexed { index, listId ->
+            listDao.updatePosition(listId, index * POSITION_STEP, timestamp)
+        }
+    }
+
     private fun newId(): String = UUID.randomUUID().toString()
 
     private fun now(): Long = System.currentTimeMillis()
+
+    companion object {
+        /** Шаг между позициями. Должен совпадать с выражением в [ListDao.nextPosition]. */
+        const val POSITION_STEP = 1000
+    }
 }

@@ -24,4 +24,7 @@ interface CategoryDao {
 
     @Query("UPDATE categories SET deleted = 1, updatedAt = :updatedAt WHERE id = :categoryId")
     suspend fun markDeleted(categoryId: String, updatedAt: Long)
+
+    @Query("UPDATE categories SET deleted = 1, updatedAt = :updatedAt WHERE listId = :listId AND deleted = 0")
+    suspend fun markAllDeletedForList(listId: String, updatedAt: Long)
 }
