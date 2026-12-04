@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -21,7 +22,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +38,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
@@ -45,6 +47,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.commonlistsclient.data.local.CategoryEntity
 import com.example.commonlistsclient.data.local.ItemEntity
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,10 +59,17 @@ fun ListDetailScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val content = state as? ListDetailUiState.Content
-    val categories = content?.groups?.mapNotNull { it.category }.orEmpty()
+    val categories = content?.rows?.mapNotNull { (it as? DetailRow.Header)?.category }.orEmpty()
 
     var showItemDialog by rememberSaveable { mutableStateOf(false) }
     var showCategoryDialog by rememberSaveable { mutableStateOf(false) }
+    var suppressTapUntil by remember { mutableStateOf(0L) }
+
+    val listState = rememberLazyListState()
+    val reorderState = rememberReorderableLazyListState(listState) { from, to ->
+        viewModel.moveRow(from.index, to.index)
+    }
+    val haptics = LocalHapticFeedback.current
 
     Scaffold(
         topBar = {
@@ -125,7 +136,7 @@ fun ListDetailScreen(
             }
 
             is ListDetailUiState.Content -> {
-                if (current.groups.isEmpty()) {
+                if (current.rows.isEmpty()) {
                     Box(
                         modifier = Modifier.fillMaxSize().padding(innerPadding),
                         contentAlignment = Alignment.Center,
@@ -143,25 +154,70 @@ fun ListDetailScreen(
                     }
                 } else {
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier.fillMaxSize().padding(innerPadding),
                         contentPadding = PaddingValues(bottom = 88.dp),
                     ) {
-                        current.groups.forEach { group ->
-                            item(key = "header-${group.category?.id ?: "none"}") {
-                                GroupHeader(
-                                    title = group.category?.title ?: "Без категории",
-                                    onDelete = group.category?.let { category ->
-                                        { viewModel.deleteCategory(category.id) }
-                                    },
+                        // «Без категории» видна, но для библиотеки её не существует:
+                        // это обычный item, а не ReorderableItem, поэтому она не участвует
+                        // в перестановке и служит верхней границей.
+                        if (current.isCategoryDragging) {
+                            item(key = "pinned-uncategorized") {
+                                GroupHeaderRow(
+                                    title = "Без категории",
+                                    canDrag = false,
+                                    dragModifier = Modifier,
+                                    onDelete = null,
                                 )
                             }
-                            items(group.items, key = { it.id }) { item ->
-                                ItemRow(
-                                    item = item,
-                                    onToggle = { checked -> viewModel.toggleItem(item.id, checked) },
-                                    onDelete = { viewModel.deleteItem(item.id) },
-                                )
-                                HorizontalDivider()
+                        }
+
+                        items(current.rows, key = { it.key }) { row ->
+                            ReorderableItem(state = reorderState, key = row.key) {
+                                when (row) {
+                                    is DetailRow.Header -> GroupHeaderRow(
+                                        title = row.category?.title ?: "Без категории",
+                                        canDrag = row.category != null,
+                                        dragModifier = Modifier.longPressDraggableHandle(
+                                            onDragStarted = {
+                                                val categoryId = row.category?.id
+                                                if (categoryId != null) {
+                                                    suppressTapUntil =
+                                                        System.currentTimeMillis() + TAP_SUPPRESS_MS
+                                                    viewModel.startCategoryDrag(categoryId)
+                                                    haptics.performHapticFeedback(
+                                                        HapticFeedbackType.LongPress,
+                                                    )
+                                                }
+                                            },
+                                            onDragStopped = { viewModel.finishDrag() },
+                                        ),
+                                        onDelete = row.category?.let { category ->
+                                            { viewModel.deleteCategory(category.id) }
+                                        },
+                                    )
+
+                                    is DetailRow.Item -> ItemRow(
+                                        item = row.item,
+                                        dragModifier = Modifier.longPressDraggableHandle(
+                                            onDragStarted = {
+                                                suppressTapUntil =
+                                                    System.currentTimeMillis() + TAP_SUPPRESS_MS
+                                                viewModel.startItemDrag(row.item.id)
+                                                haptics.performHapticFeedback(
+                                                    HapticFeedbackType.LongPress,
+                                                )
+                                            },
+                                            onDragStopped = { viewModel.finishDrag() },
+                                        ),
+                                        onToggle = { checked ->
+                                            if (System.currentTimeMillis() >= suppressTapUntil) {
+                                                viewModel.toggleItem(row.item.id, checked)
+                                            }
+                                        },
+                                        onDelete = { viewModel.deleteItem(row.item.id) },
+                                    )
+                                }
                             }
                         }
                     }
@@ -192,9 +248,14 @@ fun ListDetailScreen(
     }
 }
 
+/** Сколько миллисекунд после перетаскивания игнорировать касание. */
+private const val TAP_SUPPRESS_MS = 400L
+
 @Composable
-private fun GroupHeader(
+private fun GroupHeaderRow(
     title: String,
+    canDrag: Boolean,
+    dragModifier: Modifier,
     onDelete: (() -> Unit)?,
 ) {
     Row(
@@ -203,7 +264,7 @@ private fun GroupHeader(
     ) {
         Text(
             text = title,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).then(if (canDrag) dragModifier else Modifier),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
         )
@@ -218,6 +279,7 @@ private fun GroupHeader(
 @Composable
 private fun ItemRow(
     item: ItemEntity,
+    dragModifier: Modifier,
     onToggle: (Boolean) -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -231,7 +293,10 @@ private fun ItemRow(
         )
         Text(
             text = item.text,
-            modifier = Modifier.weight(1f).padding(vertical = 12.dp),
+            modifier = Modifier
+                .weight(1f)
+                .then(dragModifier)
+                .padding(vertical = 12.dp),
             style = MaterialTheme.typography.bodyLarge,
             textDecoration = if (item.checked) TextDecoration.LineThrough else null,
             color = if (item.checked) {

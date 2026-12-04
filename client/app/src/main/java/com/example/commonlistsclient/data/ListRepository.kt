@@ -106,6 +106,25 @@ class ListRepository(
         }
     }
 
+    /**
+     * Перенос пункта в группу: меняется категория и заново нумеруется целевая группа.
+     * Позиции в исходной группе не трогаем — дырки в нумерации безвредны.
+     */
+    suspend fun moveItem(itemId: String, categoryId: String?, orderedInGroup: List<String>) {
+        val timestamp = now()
+        itemDao.moveToCategory(itemId, categoryId, timestamp)
+        orderedInGroup.forEachIndexed { index, id ->
+            itemDao.updatePosition(id, index * POSITION_STEP, timestamp)
+        }
+    }
+
+    suspend fun renumberCategories(orderedIds: List<String>) {
+        val timestamp = now()
+        orderedIds.forEachIndexed { index, id ->
+            categoryDao.updatePosition(id, index * POSITION_STEP, timestamp)
+        }
+    }
+
     private fun newId(): String = UUID.randomUUID().toString()
 
     private fun now(): Long = System.currentTimeMillis()

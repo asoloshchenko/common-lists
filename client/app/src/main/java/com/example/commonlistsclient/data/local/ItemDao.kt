@@ -12,8 +12,8 @@ interface ItemDao {
     @Query("SELECT * FROM items WHERE deleted = 0 ORDER BY listId, checked ASC, position ASC")
     fun observeAll(): Flow<List<ItemEntity>>
 
-    /** Выполненные пункты уезжают вниз, внутри группы — по position. */
-    @Query("SELECT * FROM items WHERE listId = :listId AND deleted = 0 ORDER BY checked ASC, position ASC")
+    /** Порядок задаётся только полем position: ручная перестановка и «выполненные вниз» несовместимы. */
+    @Query("SELECT * FROM items WHERE listId = :listId AND deleted = 0 ORDER BY position ASC")
     fun observeByList(listId: String): Flow<List<ItemEntity>>
 
     @Upsert
@@ -35,10 +35,12 @@ interface ItemDao {
     @Query("UPDATE items SET deleted = 1, updatedAt = :updatedAt WHERE listId = :listId AND deleted = 0")
     suspend fun markAllDeletedForList(listId: String, updatedAt: Long)
 
-    /**
-     * Новая позиция считается внутри своей группы: categoryId может быть null
-     * (пункт без категории), в SQLite это сравнивается оператором IS, а не =.
-     */
-    @Query("SELECT COALESCE(MAX(position), 0) + 1 FROM items WHERE listId = :listId AND categoryId IS :categoryId")
+    @Query("UPDATE items SET position = :position, updatedAt = :updatedAt WHERE id = :itemId")
+    suspend fun updatePosition(itemId: String, position: Int, updatedAt: Long)
+
+    @Query("UPDATE items SET categoryId = :categoryId, updatedAt = :updatedAt WHERE id = :itemId")
+    suspend fun moveToCategory(itemId: String, categoryId: String?, updatedAt: Long)
+
+    @Query("SELECT COALESCE(MAX(position), 0) + 1000 FROM items WHERE listId = :listId AND categoryId IS :categoryId")
     suspend fun nextPosition(listId: String, categoryId: String?): Int
 }

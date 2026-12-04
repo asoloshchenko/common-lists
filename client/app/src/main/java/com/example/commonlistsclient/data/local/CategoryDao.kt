@@ -19,8 +19,11 @@ interface CategoryDao {
     @Upsert
     suspend fun upsert(category: CategoryEntity)
 
-    @Query("SELECT COALESCE(MAX(position), 0) + 1 FROM categories WHERE listId = :listId")
+    @Query("SELECT COALESCE(MAX(position), 0) + 1000 FROM categories WHERE listId = :listId")
     suspend fun nextPosition(listId: String): Int
+
+    @Query("UPDATE categories SET position = :position, updatedAt = :updatedAt WHERE id = :categoryId")
+    suspend fun updatePosition(categoryId: String, position: Int, updatedAt: Long)
 
     @Query("UPDATE categories SET deleted = 1, updatedAt = :updatedAt WHERE id = :categoryId")
     suspend fun markDeleted(categoryId: String, updatedAt: Long)
